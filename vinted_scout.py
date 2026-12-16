@@ -506,7 +506,7 @@ def write_html(results: list[tuple[Search, dict, list[Deal]]], path: Path) -> No
 </body></html>""")
 
 
-def _post_discord(webhook: str, payload: dict) -> bool:
+def _post_discord(webhook: str, payload: dict, quiet_400: bool = False) -> bool:
     req = urllib.request.Request(webhook, data=json.dumps(payload).encode(), headers={
         "Content-Type": "application/json", "User-Agent": "vinted-scout (python)"})
     for attempt in range(3):
@@ -517,6 +517,8 @@ def _post_discord(webhook: str, payload: dict) -> bool:
             if e.code == 429:                       # Discord rate limit: wait and retry
                 time.sleep(2 * (attempt + 1))
                 continue
+            if e.code == 400 and quiet_400:
+                return False
             hint = " (check the webhook link in watchlist.json)" if e.code in (401, 404) else ""
             print(f"   Discord alert failed: {e.code}{hint}", file=sys.stderr)
             return False
@@ -552,6 +554,7 @@ def deal_embed(d: Deal) -> dict:
         "url": x.url,
         "color": 0x09B1BA,
         "fields": fields,
+        "description": f"🛒 **[Buy on Vinted]({x.url})**",
         "footer": {"text": f"Search: {d.search}"},
     }
     if x.photo:
@@ -563,7 +566,16 @@ def notify_discord(webhook: str, deals: list[Deal], client: "VintedClient | None
     for d in deals[:10]:   # keep bursts short
         if client:
             client.enrich(d.listing)
-        _post_discord(webhook, {"embeds": [deal_embed(d)]})
+        embed = deal_embed(d)
+        # A "Buy on Vinted" button under the post. Discord only accepts buttons from
+        # webhooks with ?with_components=true; if it refuses, the post goes without it
+        # (the link in the post and its title still open the listing).
+        button = {"embeds": [embed], "components": [{"type": 1, "components": [
+            {"type": 2, "style": 5, "label": "Buy on Vinted", "emoji": {"name": "🛒"},
+             "url": d.listing.url}]}]}
+        sep = "&" if "?" in webhook else "?"
+        if not _post_discord(f"{webhook}{sep}with_components=true", button, quiet_400=True):
+            _post_discord(webhook, {"embeds": [embed]})
         time.sleep(1)
     if len(deals) > 10:
         _post_discord(webhook, {"content": f"...and {len(deals) - 10} more new deals."})
@@ -611,6 +623,8 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--once", action="store_true",
                    help="check once, alert on new deals and exit (for scheduled runs)")
 
+    sub.add_parser("test-alert", help="post one real listing to Discord, marked as a test")
+
     q = sub.add_parser("search", help="one-off search without editing the watchlist")
     q.add_argument("query")
     q.add_argument("--min-price", type=float)
@@ -637,6 +651,21 @@ def main(argv: list[str] | None = None) -> int:
                           settings.get("delay_seconds", 2.0),
                           settings.get("api_path", "/api/v2/catalog/items"),
                           settings.get("source", "page"))
+
+    if args.cmd == "test-alert":
+        webhook = (os.environ.get("DISCORD_WEBHOOK") or settings.get("discord_webhook", "")).strip()
+        if not webhook:
+            raise SystemExit("No Discord link: set discord_webhook in watchlist.json.")
+        s = searches[0] if searches else Search(name="Nike Dunk Low", query="nike dunk low")
+        items = client.fetch_all(s, 1)
+        if not items:
+            raise SystemExit("Vinted returned no listings to test with.")
+        x = max(items, key=lambda i: i.id)            # the newest one
+        client.enrich(x)
+        _post_discord(webhook, {"content": "🧪 Test alert: this is what a deal post looks like."})
+        notify_discord(webhook, [Deal(f"{s.name} (TEST)", s.category, x, x.total * 1.5, 1 / 3, 0)])
+        print(f"Posted a test alert for {x.title} ({x.url})")
+        return 0
 
     if args.cmd == "search":
         s = Search(name=args.query, query=args.query, min_price=args.min_price,

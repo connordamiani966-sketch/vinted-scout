@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: "7,37 * * * *"   # every 30 minutes (GitHub may run it a few minutes late)
   workflow_dispatch:          # adds a "Run workflow" button for a check right now
+    inputs:
+      test_alert:
+        description: "Post one test alert to Discord instead of checking for deals"
+        type: boolean
+        default: false
 
 concurrency:
   group: deal-alerts
@@ -26,7 +31,14 @@ jobs:
           key: seen-${{ github.run_id }}
           restore-keys: seen-
 
+      - name: Post a test alert
+        if: ${{ inputs.test_alert }}
+        run: python3 vinted_scout.py test-alert
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+
       - name: Check Vinted and post new deals
+        if: ${{ !inputs.test_alert }}
         run: python3 vinted_scout.py watch --once
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}

@@ -75,6 +75,19 @@ class ScoutTests(unittest.TestCase):
         self.assertEqual(a.url, "https://www.vinted.co.uk/items/1-thing")
         self.assertEqual((b.title, b.brand, b.price, b.total, b.currency), ("Box, logo & laces", "", 1234.5, 1300.0, "EUR"))
 
+    def test_reads_listing_page(self):
+        page = ('...{"code":"upload_date","data":{"title":"Uploaded","value":"11 min ago"},"type":"text"}...'
+                '{"badges":[],"business":false,"feedback_count":223,"feedback_reputation":0.86,'
+                '"follow_action_visible":false,"is_favourite":false,"item_id":"1","name":"dianahangar","photo":{}}')
+        info = vs.parse_item_page(page.replace('"', '\\"'))   # Vinted escapes it inside a script
+        self.assertEqual(info, {"uploaded": "11 min ago", "seller_is_business": False,
+                                "seller_reviews": 223, "seller_stars": 4.3, "seller": "dianahangar"})
+        x = vs.Listing.from_api(raw(1, "Dunk", 20))
+        x.__dict__.update(info)
+        self.assertEqual(vs.seller_line(x), "dianahangar · 4.3★ (223 reviews)")
+        x.seller_reviews = 0
+        self.assertIn("no reviews yet", vs.seller_line(x))
+
 
 if __name__ == "__main__":
     unittest.main()

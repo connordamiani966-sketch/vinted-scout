@@ -64,6 +64,10 @@ class Listing:
     photo: str
     favourites: int
     seller: str
+    uploaded: str = ""                  # e.g. "11 min ago" (from the listing page)
+    seller_reviews: int | None = None
+    seller_stars: float | None = None   # out of 5
+    seller_is_business: bool = False
 
     @classmethod
     def from_api(cls, raw: dict) -> "Listing":
@@ -156,6 +160,24 @@ def _number(text: str) -> float:
     elif "," in t:
         t = t.replace(",", ".")
     return float(t)
+
+
+def parse_item_page(page: str) -> dict:
+    """Read when it was uploaded and the seller's reviews from a listing page."""
+    t = page.replace('\\"', '"')
+    info: dict = {}
+    m = (re.search(r'"code":"upload_date","data":\{"title":"[^"]*","value":"([^"]+)"', t)
+         or re.search(r'>Uploaded ([^<]+)<', t))
+    if m:
+        info["uploaded"] = html.unescape(m.group(1)).strip()
+    m = re.search(r'"business":(true|false),"feedback_count":(\d+),"feedback_reputation":([\d.]+)'
+                  r'(?:,[^{}]*?)?,"name":"([^"]+)"', t)
+    if m:
+        info["seller_is_business"] = m.group(1) == "true"
+        info["seller_reviews"] = int(m.group(2))
+        info["seller_stars"] = round(float(m.group(3)) * 5, 1)
+        info["seller"] = m.group(4)
+    return info
 
 
 def parse_catalog_page(page: str, base: str) -> list[Listing]:
@@ -300,6 +322,16 @@ class VintedClient:
         if self.source == "api":
             return self.search_api(s, page)
         return self.search_page(s, page)
+
+    def enrich(self, item: Listing) -> None:
+        """Add upload time and seller reviews by opening the listing's own page."""
+        try:
+            page = self._get(item.url, "text/html", "a listing page").decode("utf-8", "replace")
+        except VintedError as e:
+            print(f"   (couldn't open {item.url}: {e})", file=sys.stderr)
+            return
+        for key, value in parse_item_page(page).items():
+            setattr(item, key, value)
 
     def fetch_all(self, s: Search, pages: int) -> list[Listing]:
         seen: dict[int, Listing] = {}
@@ -476,21 +508,44 @@ def _post_discord(webhook: str, payload: dict) -> bool:
     return False
 
 
-def notify_discord(webhook: str, deals: list[Deal]) -> None:
+def seller_line(x: Listing) -> str:
+    if x.seller_reviews is None:
+        return x.seller or "unknown"
+    name = x.seller + (" (Pro)" if x.seller_is_business else "")
+    if x.seller_reviews == 0:
+        return f"{name} · no reviews yet ⚠️"
+    return f"{name} · {x.seller_stars:.1f}★ ({x.seller_reviews} review{'s' if x.seller_reviews != 1 else ''})"
+
+
+def deal_embed(d: Deal) -> dict:
+    x = d.listing
+    c = sym(x.currency)
+    fields = [
+        {"name": "Price", "value": f"**{c}{x.total:.2f}**", "inline": True},
+        {"name": "Typical", "value": f"{c}{d.median:.2f}", "inline": True},
+        {"name": "Listed", "value": x.uploaded or "unknown", "inline": True},
+    ]
+    details = " · ".join(p for p in (x.size and f"Size {x.size}", x.condition) if p)
+    if details:
+        fields.append({"name": "Item", "value": details, "inline": True})
+    fields.append({"name": "Seller", "value": seller_line(x), "inline": True})
+    embed = {
+        "title": f"{d.discount:.0%} under: {x.title}"[:250],
+        "url": x.url,
+        "color": 0x09B1BA,
+        "fields": fields,
+        "footer": {"text": f"Search: {d.search}"},
+    }
+    if x.photo:
+        embed["thumbnail"] = {"url": x.photo}
+    return embed
+
+
+def notify_discord(webhook: str, deals: list[Deal], client: "VintedClient | None" = None) -> None:
     for d in deals[:10]:   # keep bursts short
-        x = d.listing
-        embed = {
-            "title": f"{d.discount:.0%} under: {x.title}"[:250],
-            "url": x.url,
-            "color": 0x09B1BA,
-            "description": (f"**{sym(x.currency)}{x.total:.2f}** (typical "
-                            f"{sym(x.currency)}{d.median:.2f})\n"
-                            + " · ".join(p for p in (x.size, x.condition) if p)
-                            + f"\nSearch: {d.search}"),
-        }
-        if x.photo:
-            embed["thumbnail"] = {"url": x.photo}
-        _post_discord(webhook, {"embeds": [embed]})
+        if client:
+            client.enrich(d.listing)
+        _post_discord(webhook, {"embeds": [deal_embed(d)]})
         time.sleep(1)
     if len(deals) > 10:
         _post_discord(webhook, {"content": f"...and {len(deals) - 10} more new deals."})
@@ -610,7 +665,7 @@ def main(argv: list[str] | None = None) -> int:
                 x = d.listing
                 print(f"   {d.discount:.0%} under  {sym(x.currency)}{x.total:.2f}  {x.title[:60]}  {x.url}")
             if webhook:
-                notify_discord(webhook, fresh)
+                notify_discord(webhook, fresh, client)
         elif first:
             print(f"\nFirst pass: remembered {len(fresh)} current deals; "
                   "you'll be alerted to new ones from now on.")

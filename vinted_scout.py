@@ -142,8 +142,10 @@ class VintedClient:
     API needs it. We fetch it once and refresh it if the API says 401.
     """
 
-    def __init__(self, domain: str = "www.vinted.co.uk", delay: float = 2.0):
+    def __init__(self, domain: str = "www.vinted.co.uk", delay: float = 2.0,
+                 api_path: str = "/api/v2/catalog/items"):
         self.base = f"https://{domain}"
+        self.api_path = api_path
         self.delay = delay
         self.jar = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
@@ -197,7 +199,7 @@ class VintedClient:
                          ("status_ids", [CONDITIONS[c] for c in s.conditions if c in CONDITIONS])):
             if ids:
                 params.append((key, ",".join(str(i) for i in ids)))
-        url = f"{self.base}/api/v2/catalog/items?{urllib.parse.urlencode(params)}"
+        url = f"{self.base}{self.api_path}?{urllib.parse.urlencode(params)}"
 
         for attempt in range(3):
             try:
@@ -212,6 +214,12 @@ class VintedClient:
                     raise VintedError(
                         "Vinted refused the request (403). This usually means it blocked "
                         "this IP as a bot; run it from your home connection, not a server."
+                    ) from e
+                elif e.code == 404:
+                    raise VintedError(
+                        f"Vinted answered 404 for {self.api_path}. Either Vinted moved its search "
+                        "API or it is turning this connection away. Try from your home "
+                        "connection; if it still fails, set settings.api_path in the watchlist."
                     ) from e
                 else:
                     raise VintedError(f"Vinted API error {e.code} for {s.name!r}") from e
@@ -416,7 +424,7 @@ def run_scan(settings: dict, searches: list[Search], client: VintedClient,
             listings = client.fetch_all(s, s.pages or pages)
         except VintedError as e:
             print(f"   {e}", file=sys.stderr)
-            if "403" in str(e) or "Could not reach" in str(e):
+            if any(k in str(e) for k in ("403", "404", "Could not reach")):
                 break
             continue
         deals, stats = find_deals(listings, s, s.deal_threshold or threshold,
@@ -459,7 +467,8 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"No watchlist at {cfg_path}. Copy watchlist.example.json to watchlist.json.")
 
     client = VintedClient(settings.get("domain", "www.vinted.co.uk"),
-                          settings.get("delay_seconds", 2.0))
+                          settings.get("delay_seconds", 2.0),
+                          settings.get("api_path", "/api/v2/catalog/items"))
 
     if args.cmd == "search":
         s = Search(name=args.query, query=args.query, min_price=args.min_price,

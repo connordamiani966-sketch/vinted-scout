@@ -47,6 +47,7 @@ webhook URL in `settings.discord_webhook`, new deals are also posted to that Dis
 | `deal_threshold` | 0.7 = flag listings at least 30% under the typical price |
 | `pages` | pages of 96 listings per search (more pages = better typical price, slower) |
 | `min_sample` | don't judge prices with fewer matching listings than this |
+| `api_path` | Vinted's search API path; only change it if Vinted moves it (default `/api/v2/catalog/items`) |
 | `delay_seconds` | pause between requests; keep it at 2 or more so Vinted doesn't block you |
 
 Each search:

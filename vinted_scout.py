@@ -455,24 +455,44 @@ def write_html(results: list[tuple[Search, dict, list[Deal]]], path: Path) -> No
 </body></html>""")
 
 
+def _post_discord(webhook: str, payload: dict) -> bool:
+    req = urllib.request.Request(webhook, data=json.dumps(payload).encode(), headers={
+        "Content-Type": "application/json", "User-Agent": "vinted-scout (python)"})
+    for attempt in range(3):
+        try:
+            urllib.request.urlopen(req, timeout=15).close()
+            return True
+        except urllib.error.HTTPError as e:
+            if e.code == 429:                       # Discord rate limit: wait and retry
+                time.sleep(2 * (attempt + 1))
+                continue
+            hint = " (check the webhook link in watchlist.json)" if e.code in (401, 404) else ""
+            print(f"   Discord alert failed: {e.code}{hint}", file=sys.stderr)
+            return False
+        except urllib.error.URLError as e:
+            print(f"   Discord alert failed: {e.reason}", file=sys.stderr)
+            return False
+    return False
+
+
 def notify_discord(webhook: str, deals: list[Deal]) -> None:
-    for d in deals[:10]:   # Discord caps the rate; keep alerts short
+    for d in deals[:10]:   # keep bursts short
         x = d.listing
-        body = json.dumps({"embeds": [{
+        embed = {
             "title": f"{d.discount:.0%} under: {x.title}"[:250],
             "url": x.url,
+            "color": 0x09B1BA,
             "description": (f"**{sym(x.currency)}{x.total:.2f}** (typical "
-                            f"{sym(x.currency)}{d.median:.2f})\n{x.size} · {x.condition}\n"
-                            f"Search: {d.search}"),
-            "thumbnail": {"url": x.photo} if x.photo else None,
-        }]}).encode()
-        req = urllib.request.Request(webhook, data=body, headers={
-            "Content-Type": "application/json", "User-Agent": "vinted-scout"})
-        try:
-            urllib.request.urlopen(req, timeout=10).close()
-        except urllib.error.URLError as e:
-            print(f"   (Discord alert failed: {e})", file=sys.stderr)
+                            f"{sym(x.currency)}{d.median:.2f})\n"
+                            + " · ".join(p for p in (x.size, x.condition) if p)
+                            + f"\nSearch: {d.search}"),
+        }
+        if x.photo:
+            embed["thumbnail"] = {"url": x.photo}
+        _post_discord(webhook, {"embeds": [embed]})
         time.sleep(1)
+    if len(deals) > 10:
+        _post_discord(webhook, {"content": f"...and {len(deals) - 10} more new deals."})
 
 
 # --------------------------------------------------------------------------- #
@@ -530,6 +550,10 @@ def main(argv: list[str] | None = None) -> int:
         settings, searches = load_config(cfg_path)
     elif args.cmd == "search":
         settings, searches = {}, []
+    elif cfg_path.with_name("watchlist.example.json").exists():
+        cfg_path.write_text(cfg_path.with_name("watchlist.example.json").read_text())
+        print(f"Made {cfg_path.name} from the example list. Edit it to choose what to search for.\n")
+        settings, searches = load_config(cfg_path)
     else:
         raise SystemExit(f"No watchlist at {cfg_path}. Copy watchlist.example.json to watchlist.json.")
 
@@ -560,8 +584,16 @@ def main(argv: list[str] | None = None) -> int:
     # watch
     seen_path = cfg_path.with_name(".seen_ids.json")
     seen: set[int] = set(json.loads(seen_path.read_text())) if seen_path.exists() else set()
-    webhook = settings.get("discord_webhook", "")
+    webhook = settings.get("discord_webhook", "").strip()
     first = not seen
+    if webhook:
+        ok = _post_discord(webhook, {"content": (
+            f"Vinted Scout is watching {len(searches)} searches, every {args.every:g} min. "
+            "New deals will appear here.")})
+        print("Connected to Discord: check your channel for a message." if ok else
+              "Could not post to Discord; alerts will only show in this window.")
+    else:
+        print("No Discord link in watchlist.json, so alerts will only show in this window.")
     while True:
         results = run_scan(settings, searches, client, args.category)
         fresh = [d for _, _, ds in results for d in ds if d.listing.id not in seen]

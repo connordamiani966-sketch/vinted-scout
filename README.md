@@ -30,6 +30,15 @@ Double-click **Start Vinted Scout (Windows).bat** or **Start Vinted Scout (Mac).
 (on a Mac, the first time: right-click it, choose Open, then Open again). Type what to search for and
 the window stays open with the results.
 
+## Deal alerts in Discord
+
+1. In Discord, open your server, then a channel's **Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL**.
+2. Paste it between the quotes of `"discord_webhook": ""` in `watchlist.json`.
+3. Double-click **Start Deal Alerts (Windows).bat** or **(Mac).command** and leave the window open.
+
+You get a "watching" message straight away, then a post for each new deal. Deals already listed
+on the first check are remembered, not posted, so you only hear about fresh ones.
+
 ## Use from a terminal
 
 ```bash

@@ -39,6 +39,22 @@ the window stays open with the results.
 You get a "watching" message straight away, then a post for each new deal. Deals already listed
 on the first check are remembered, not posted, so you only hear about fresh ones.
 
+## Keep it running when your computer is off (GitHub)
+
+`.github/workflows/deal-alerts.yml` makes GitHub check Vinted every 30 minutes and post new
+deals to Discord. This needs Vinted Scout in its own GitHub repository (this folder at the top).
+
+1. In the repository on GitHub: **Settings → Secrets and variables → Actions → New repository
+   secret**. Name it `DISCORD_WEBHOOK` and paste your Discord webhook link as the value.
+2. **Actions** tab → **Deal alerts** → **Run workflow** for a first check. Discord gets a
+   "watching" message; after that only new deals are posted.
+3. To change what it searches, edit `watchlist.json` on GitHub (pencil icon) and commit.
+   Keep `discord_webhook` empty there: the secret is used instead.
+
+Private repositories get 2,000 free Actions minutes a month; a check takes about a minute, so
+every 30 minutes fits. GitHub pauses schedules after 60 days with no commits to the repository:
+re-enable them from the Actions tab if that happens.
+
 ## Use from a terminal
 
 ```bash

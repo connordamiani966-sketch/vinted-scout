@@ -20,6 +20,7 @@ import csv
 import html
 import http.cookiejar
 import json
+import os
 import random
 import re
 import statistics
@@ -534,6 +535,8 @@ def main(argv: list[str] | None = None) -> int:
     w = sub.add_parser("watch", help="keep scanning and alert only on new deals")
     w.add_argument("--every", type=float, default=15, help="minutes between scans (default 15)")
     w.add_argument("--category")
+    w.add_argument("--once", action="store_true",
+                   help="check once, alert on new deals and exit (for scheduled runs)")
 
     q = sub.add_parser("search", help="one-off search without editing the watchlist")
     q.add_argument("query")
@@ -584,15 +587,17 @@ def main(argv: list[str] | None = None) -> int:
     # watch
     seen_path = cfg_path.with_name(".seen_ids.json")
     seen: set[int] = set(json.loads(seen_path.read_text())) if seen_path.exists() else set()
-    webhook = settings.get("discord_webhook", "").strip()
+    # A DISCORD_WEBHOOK environment variable (e.g. a GitHub secret) wins over the file.
+    webhook = (os.environ.get("DISCORD_WEBHOOK") or settings.get("discord_webhook", "")).strip()
     first = not seen
-    if webhook:
+    if webhook and (first or not args.once):
         ok = _post_discord(webhook, {"content": (
-            f"Vinted Scout is watching {len(searches)} searches, every {args.every:g} min. "
+            f"Vinted Scout is watching {len(searches)} searches"
+            f"{'' if args.once else f', every {args.every:g} min'}. "
             "New deals will appear here.")})
         print("Connected to Discord: check your channel for a message." if ok else
               "Could not post to Discord; alerts will only show in this window.")
-    else:
+    elif not webhook:
         print("No Discord link in watchlist.json, so alerts will only show in this window.")
     while True:
         results = run_scan(settings, searches, client, args.category)
@@ -610,6 +615,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\nFirst pass: remembered {len(fresh)} current deals; "
                   "you'll be alerted to new ones from now on.")
         first = False
+        if args.once:
+            return 0
         time.sleep(args.every * 60)
 
 

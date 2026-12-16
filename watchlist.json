@@ -5,6 +5,7 @@
     "pages": 2,
     "min_sample": 8,
     "delay_seconds": 2.5,
+    "max_age_hours": 3,
     "discord_webhook": ""
   },
   "searches": [

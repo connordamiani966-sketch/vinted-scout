@@ -88,6 +88,12 @@ class ScoutTests(unittest.TestCase):
         x.seller_reviews = 0
         self.assertIn("no reviews yet", vs.seller_line(x))
 
+    def test_listing_age(self):
+        for text, minutes in [("11 min ago", 11), ("an hour ago", 60), ("3 hours ago", 180),
+                              ("yesterday", 1440), ("2 weeks ago", 20160), ("just now", 0)]:
+            self.assertEqual(vs.age_minutes(text), minutes, text)
+        self.assertIsNone(vs.age_minutes("whenever"))
+
 
 if __name__ == "__main__":
     unittest.main()

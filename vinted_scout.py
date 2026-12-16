@@ -180,6 +180,24 @@ def parse_item_page(page: str) -> dict:
     return info
 
 
+def age_minutes(uploaded: str) -> float | None:
+    """Turn Vinted's "11 min ago" / "an hour ago" / "2 days ago" into minutes."""
+    t = uploaded.lower().strip()
+    if not t:
+        return None
+    if "just now" in t or "second" in t:
+        return 0.0
+    if "yesterday" in t:
+        return 1440.0
+    m = re.search(r"(\d+|an?|one)\s*(min|hour|hr|day|week|month|year)", t)
+    if not m:
+        return None
+    n = 1 if m.group(1) in ("a", "an", "one") else int(m.group(1))
+    unit = {"min": 1, "hour": 60, "hr": 60, "day": 1440, "week": 10080,
+            "month": 43200, "year": 525600}[m.group(2)]
+    return float(n * unit)
+
+
 def parse_catalog_page(page: str, base: str) -> list[Listing]:
     """Read the listings out of a Vinted search page (www.vinted.co.uk/catalog?...)."""
     out: dict[int, Listing] = {}
@@ -365,7 +383,7 @@ def find_deals(listings: list[Listing], s: Search, threshold: float,
     """
     pool = [x for x in listings if relevant(x, s)]
     prices = sorted(x.total for x in pool)
-    stats = {"count": len(prices)}
+    stats = {"count": len(prices), "max_id": max((x.id for x in listings), default=0)}
     if len(prices) < min_sample:
         return [], stats
     cut = len(prices) // 10
@@ -640,36 +658,72 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     # watch
-    seen_path = cfg_path.with_name(".seen_ids.json")
-    seen: set[int] = set(json.loads(seen_path.read_text())) if seen_path.exists() else set()
+    # Remembers which deals were already posted, and the newest listing id seen at each
+    # check, so listings older than max_age_hours can be skipped without opening them.
+    state_path = cfg_path.with_name(".seen_ids.json")
+    raw_state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    if isinstance(raw_state, list):                      # older format: just the ids
+        raw_state = {"seen": raw_state}
+    seen: set[int] = set(raw_state.get("seen", []))
+    marks: list[list[float]] = raw_state.get("marks", [])  # [time, newest id at that time]
+    max_age = float(settings.get("max_age_hours", 3))
+    max_checks = int(settings.get("max_pages_opened", 25))
     # A DISCORD_WEBHOOK environment variable (e.g. a GitHub secret) wins over the file.
     webhook = (os.environ.get("DISCORD_WEBHOOK") or settings.get("discord_webhook", "")).strip()
-    first = not seen
-    if webhook and (first or not args.once):
+    if webhook and (not state_path.exists() or not args.once):
         ok = _post_discord(webhook, {"content": (
             f"Vinted Scout is watching {len(searches)} searches"
             f"{'' if args.once else f', every {args.every:g} min'}. "
-            "New deals will appear here.")})
+            f"Deals listed in the last {max_age:g} hours will appear here.")})
         print("Connected to Discord: check your channel for a message." if ok else
               "Could not post to Discord; alerts will only show in this window.")
     elif not webhook:
         print("No Discord link in watchlist.json, so alerts will only show in this window.")
+
     while True:
+        now = time.time()
         results = run_scan(settings, searches, client, args.category)
-        fresh = [d for _, _, ds in results for d in ds if d.listing.id not in seen]
-        seen.update(d.listing.id for d in fresh)
-        seen_path.write_text(json.dumps(sorted(seen)[-20000:]))
-        if fresh and not first:
-            print(f"\n{time.strftime('%H:%M')}  {len(fresh)} new deal(s):")
-            for d in fresh:
+        newest_id = max((st.get("max_id", 0) for _, st, _ in results), default=0)
+        last_newest = max((m[1] for m in marks), default=0)
+        # Every listing at or below the newest id seen max_age ago is older than max_age.
+        old_marks = [m[1] for m in marks if m[0] <= now - max_age * 3600]
+        too_old_below = max(old_marks, default=0)
+
+        candidates = sorted({d.listing.id: d for _, _, ds in results for d in ds
+                             if d.listing.id not in seen}.values(),
+                            key=lambda d: d.listing.id, reverse=True)
+        to_post, opened = [], 0
+        for d in candidates:
+            x = d.listing
+            if x.id <= too_old_below:
+                seen.add(x.id)                       # listed too long ago
+                continue
+            if opened >= max_checks:
+                break                                # check the rest next time
+            client.enrich(x)
+            opened += 1
+            age = age_minutes(x.uploaded)
+            seen.add(x.id)
+            if age is None:
+                if x.id > last_newest > 0:           # unknown age, but new since last check
+                    to_post.append(d)
+            elif age <= max_age * 60:
+                to_post.append(d)
+
+        if newest_id:
+            marks = [m for m in marks if m[0] > now - (max_age + 24) * 3600] + [[now, newest_id]]
+        state_path.write_text(json.dumps({"seen": sorted(seen)[-20000:], "marks": marks}))
+
+        if to_post:
+            print(f"\n{time.strftime('%H:%M')}  {len(to_post)} deal(s) listed in the last {max_age:g}h:")
+            for d in to_post:
                 x = d.listing
-                print(f"   {d.discount:.0%} under  {sym(x.currency)}{x.total:.2f}  {x.title[:60]}  {x.url}")
+                print(f"   {d.discount:.0%} under  {sym(x.currency)}{x.total:.2f}  {x.title[:50]}  "
+                      f"({x.uploaded})  {x.url}")
             if webhook:
-                notify_discord(webhook, fresh, client)
-        elif first:
-            print(f"\nFirst pass: remembered {len(fresh)} current deals; "
-                  "you'll be alerted to new ones from now on.")
-        first = False
+                notify_discord(webhook, to_post)
+        else:
+            print(f"\n{time.strftime('%H:%M')}  no new deals listed in the last {max_age:g}h")
         if args.once:
             return 0
         time.sleep(args.every * 60)

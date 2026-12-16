@@ -36,8 +36,9 @@ the window stays open with the results.
 2. Paste it between the quotes of `"discord_webhook": ""` in `watchlist.json`.
 3. Double-click **Start Deal Alerts (Windows).bat** or **(Mac).command** and leave the window open.
 
-You get a "watching" message straight away, then a post for each new deal. Deals already listed
-on the first check are remembered, not posted, so you only hear about fresh ones.
+You get a "watching" message straight away, then a post for each deal **listed on Vinted in the
+last 3 hours** (change `max_age_hours`), each posted once, with when it was listed and the
+seller's reviews.
 
 ## Keep it running when your computer is off (GitHub)
 
@@ -80,6 +81,7 @@ webhook URL in `settings.discord_webhook`, new deals are also posted to that Dis
 | `min_sample` | don't judge prices with fewer matching listings than this |
 | `source` | `page` (default) reads Vinted's normal search page; `api` uses the old JSON API, which Vinted currently answers with 404 |
 | `api_path` | path of that old API, only used with `source: api` |
+| `max_age_hours` | alerts only post deals listed on Vinted within this many hours (default 3) |
 | `delay_seconds` | pause between requests; keep it at 2 or more so Vinted doesn't block you |
 
 Each search:

@@ -513,8 +513,32 @@ def main(argv: list[str] | None = None) -> int:
         time.sleep(args.every * 60)
 
 
+def interactive() -> int:
+    """Started by double-click (no arguments): ask what to search and keep the window open."""
+    print("Vinted Scout: finds listings priced well under the usual price.\n")
+    try:
+        while True:
+            query = input("What do you want to search for? (e.g. nike dunk low; blank to quit): ").strip()
+            if not query:
+                return 0
+            min_price = input("Lowest price to include (blank for none): ").strip()
+            args = ["search", query, "--pages", "2"]
+            if min_price:
+                args += ["--min-price", min_price.lstrip("£€$")]
+            try:
+                main(args)
+            except SystemExit as e:
+                if e.code not in (0, None):
+                    print(e.code)
+            except Exception as e:   # show the problem instead of the window vanishing
+                print(f"\nSomething went wrong: {e!r}")
+            print()
+    finally:
+        input("Press Enter to close this window...")
+
+
 if __name__ == "__main__":
     try:
-        sys.exit(main())
-    except KeyboardInterrupt:
+        sys.exit(interactive() if len(sys.argv) == 1 else main())
+    except (KeyboardInterrupt, EOFError):
         sys.exit(130)

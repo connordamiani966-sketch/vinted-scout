@@ -24,7 +24,13 @@ cp watchlist.example.json watchlist.json   # then edit it
 
 **Run it on your own computer or home connection.** Vinted blocks most cloud/server IPs.
 
-## Use
+## Easiest way: double-click
+
+Double-click **Start Vinted Scout (Windows).bat** or **Start Vinted Scout (Mac).command**
+(on a Mac, the first time: right-click it, choose Open, then Open again). Type what to search for and
+the window stays open with the results.
+
+## Use from a terminal
 
 ```bash
 python3 vinted_scout.py scan                          # every search, deals printed

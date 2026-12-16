@@ -1,0 +1,511 @@
+#!/usr/bin/env python3
+"""Vinted Scout: find the best-priced listings on Vinted for things you resell.
+
+It does not buy anything. For each search in your watchlist it pulls current
+listings, works out what the item normally goes for (the median price), and
+flags listings priced well below that, so you can look at them yourself.
+
+Standard library only: no pip install needed.
+
+Usage:
+    python3 vinted_scout.py scan                    # run every search once, print deals
+    python3 vinted_scout.py scan --html report.html # also write a report page
+    python3 vinted_scout.py watch --every 10        # re-check every 10 min, alert new deals
+    python3 vinted_scout.py search "nike dunk low" --max-price 60
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import html
+import http.cookiejar
+import json
+import random
+import statistics
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field, asdict
+from pathlib import Path
+
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+)
+
+# Vinted's condition ids, used by the "conditions" filter.
+CONDITIONS = {
+    "new_with_tags": 6,
+    "new_without_tags": 1,
+    "very_good": 2,
+    "good": 3,
+    "satisfactory": 4,
+}
+
+
+# --------------------------------------------------------------------------- #
+# Data
+# --------------------------------------------------------------------------- #
+@dataclass
+class Listing:
+    id: int
+    title: str
+    price: float          # what the seller asks
+    total: float          # what you actually pay before postage (price + buyer protection)
+    currency: str
+    brand: str
+    size: str
+    condition: str
+    url: str
+    photo: str
+    favourites: int
+    seller: str
+
+    @classmethod
+    def from_api(cls, raw: dict) -> "Listing":
+        price = _money(raw.get("price"))
+        total = _money(raw.get("total_item_price")) or price + _money(raw.get("service_fee"))
+        currency = (
+            (raw.get("price") or {}).get("currency_code")
+            if isinstance(raw.get("price"), dict)
+            else raw.get("currency")
+        ) or ""
+        photo = raw.get("photo") or {}
+        return cls(
+            id=int(raw["id"]),
+            title=raw.get("title", ""),
+            price=price,
+            total=total or price,
+            currency=currency,
+            brand=raw.get("brand_title", "") or "",
+            size=raw.get("size_title", "") or "",
+            condition=raw.get("status", "") or "",
+            url=raw.get("url", "") or "",
+            photo=photo.get("url", "") if isinstance(photo, dict) else "",
+            favourites=int(raw.get("favourite_count") or 0),
+            seller=(raw.get("user") or {}).get("login", "") or "",
+        )
+
+
+def _money(value) -> float:
+    """Vinted returns money as {"amount": "12.5", ...} or a plain string/number."""
+    if value is None:
+        return 0.0
+    if isinstance(value, dict):
+        value = value.get("amount")
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+@dataclass
+class Search:
+    name: str
+    query: str
+    category: str = ""                 # your own label: shoes, clothing, cards...
+    min_price: float | None = None
+    max_price: float | None = None
+    must_include: list[str] = field(default_factory=list)   # every word must be in the title
+    exclude: list[str] = field(default_factory=list)        # skip titles with any of these
+    conditions: list[str] = field(default_factory=list)     # keys of CONDITIONS
+    catalog_ids: list[int] = field(default_factory=list)    # Vinted category ids (optional)
+    brand_ids: list[int] = field(default_factory=list)
+    size_ids: list[int] = field(default_factory=list)
+    deal_threshold: float | None = None   # overrides the global one, e.g. 0.6 = 40% under median
+    pages: int | None = None
+
+
+@dataclass
+class Deal:
+    search: str
+    category: str
+    listing: Listing
+    median: float
+    discount: float   # 0.35 = 35% below median
+    sample_size: int
+
+
+# --------------------------------------------------------------------------- #
+# Vinted client
+# --------------------------------------------------------------------------- #
+class VintedError(RuntimeError):
+    pass
+
+
+class VintedClient:
+    """Talks to Vinted's public web API the same way the website does.
+
+    Vinted hands out an anonymous session cookie on the homepage; the catalog
+    API needs it. We fetch it once and refresh it if the API says 401.
+    """
+
+    def __init__(self, domain: str = "www.vinted.co.uk", delay: float = 2.0):
+        self.base = f"https://{domain}"
+        self.delay = delay
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        self._last = 0.0
+        self._have_session = False
+
+    def _open(self, url: str, accept: str) -> bytes:
+        wait = self.delay + random.uniform(0, self.delay / 2) - (time.time() - self._last)
+        if wait > 0:
+            time.sleep(wait)
+        req = urllib.request.Request(url, headers={
+            "User-Agent": USER_AGENT,
+            "Accept": accept,
+            "Accept-Language": "en-GB,en;q=0.9",
+        })
+        try:
+            with self.opener.open(req, timeout=20) as resp:
+                return resp.read()
+        finally:
+            self._last = time.time()
+
+    def _session(self) -> None:
+        try:
+            self._open(self.base + "/", "text/html")
+        except urllib.error.HTTPError as e:
+            if e.code == 403:
+                raise VintedError(
+                    "Vinted refused the request (403). This usually means it blocked "
+                    "this IP as a bot; run it from your home connection, not a server."
+                ) from e
+            raise VintedError(f"Vinted homepage returned {e.code}") from e
+        except urllib.error.URLError as e:
+            raise VintedError(f"Could not reach Vinted: {e.reason}") from e
+        self._have_session = True
+
+    def search(self, s: Search, page: int = 1, per_page: int = 96) -> list[dict]:
+        if not self._have_session:
+            self._session()
+        params: list[tuple[str, str]] = [
+            ("search_text", s.query),
+            ("page", str(page)),
+            ("per_page", str(per_page)),
+            ("order", "newest_first"),
+        ]
+        if s.min_price is not None:
+            params.append(("price_from", str(s.min_price)))
+        if s.max_price is not None:
+            params.append(("price_to", str(s.max_price)))
+        for key, ids in (("catalog_ids", s.catalog_ids), ("brand_ids", s.brand_ids),
+                         ("size_ids", s.size_ids),
+                         ("status_ids", [CONDITIONS[c] for c in s.conditions if c in CONDITIONS])):
+            if ids:
+                params.append((key, ",".join(str(i) for i in ids)))
+        url = f"{self.base}/api/v2/catalog/items?{urllib.parse.urlencode(params)}"
+
+        for attempt in range(3):
+            try:
+                body = self._open(url, "application/json")
+                return json.loads(body).get("items", [])
+            except urllib.error.HTTPError as e:
+                if e.code == 401:            # session cookie expired
+                    self._session()
+                elif e.code == 429:          # too fast: back off
+                    time.sleep(30 * (attempt + 1))
+                elif e.code == 403:
+                    raise VintedError(
+                        "Vinted refused the request (403). This usually means it blocked "
+                        "this IP as a bot; run it from your home connection, not a server."
+                    ) from e
+                else:
+                    raise VintedError(f"Vinted API error {e.code} for {s.name!r}") from e
+            except urllib.error.URLError as e:
+                if attempt == 2:
+                    raise VintedError(f"Could not reach Vinted: {e.reason}") from e
+                time.sleep(5)
+        raise VintedError(f"Gave up on {s.name!r} after retries")
+
+    def fetch_all(self, s: Search, pages: int) -> list[Listing]:
+        seen: dict[int, Listing] = {}
+        for page in range(1, pages + 1):
+            items = self.search(s, page)
+            for raw in items:
+                try:
+                    item = Listing.from_api(raw)
+                except (KeyError, ValueError):
+                    continue
+                seen[item.id] = item
+            if len(items) < 20:   # ran out of results
+                break
+        return list(seen.values())
+
+
+# --------------------------------------------------------------------------- #
+# Pricing logic
+# --------------------------------------------------------------------------- #
+def relevant(item: Listing, s: Search) -> bool:
+    title = f"{item.title} {item.brand}".lower()
+    if any(word.lower() in title for word in s.exclude):
+        return False
+    if not all(word.lower() in title for word in s.must_include):
+        return False
+    return item.total > 0
+
+
+def find_deals(listings: list[Listing], s: Search, threshold: float,
+               min_sample: int = 8) -> tuple[list[Deal], dict]:
+    """Return listings priced at or below `threshold` x the median, cheapest-relative first.
+
+    The median is taken after trimming the cheapest and dearest 10%, so a few
+    £1 "swap only" listings or £999 placeholder prices don't skew it.
+    """
+    pool = [x for x in listings if relevant(x, s)]
+    prices = sorted(x.total for x in pool)
+    stats = {"count": len(prices)}
+    if len(prices) < min_sample:
+        return [], stats
+    cut = len(prices) // 10
+    trimmed = prices[cut: len(prices) - cut] or prices
+    median = statistics.median(trimmed)
+    q = statistics.quantiles(trimmed, n=4) if len(trimmed) >= 4 else [median] * 3
+    stats.update(median=median, p25=q[0], p75=q[2], low=prices[0], high=prices[-1])
+
+    # Prices this far below the market are usually fakes, broken items or bait.
+    floor = median * 0.15
+    deals = [
+        Deal(s.name, s.category, x, median, 1 - x.total / median, len(prices))
+        for x in pool
+        if floor <= x.total <= median * threshold
+    ]
+    deals.sort(key=lambda d: d.discount, reverse=True)
+    return deals, stats
+
+
+# --------------------------------------------------------------------------- #
+# Config
+# --------------------------------------------------------------------------- #
+def load_config(path: Path) -> tuple[dict, list[Search]]:
+    cfg = json.loads(path.read_text())
+    settings = cfg.get("settings", {})
+    known = Search.__dataclass_fields__
+    searches = []
+    for raw in cfg.get("searches", []):
+        unknown = set(raw) - set(known)
+        if unknown:
+            raise SystemExit(f"Unknown option(s) {sorted(unknown)} in search {raw.get('name')!r}")
+        searches.append(Search(**raw))
+    return settings, searches
+
+
+# --------------------------------------------------------------------------- #
+# Output
+# --------------------------------------------------------------------------- #
+def sym(currency: str) -> str:
+    return {"GBP": "£", "EUR": "€", "USD": "$", "PLN": "zł"}.get(currency, currency + " ")
+
+
+def print_report(results: list[tuple[Search, dict, list[Deal]]], top: int) -> None:
+    for s, stats, deals in results:
+        print(f"\n=== {s.name}  [{s.category or 'other'}]  query: {s.query!r}")
+        if "median" not in stats:
+            print(f"   only {stats['count']} matching listings, too few to price. "
+                  "Loosen the filters or add pages.")
+            continue
+        cur = sym(deals[0].listing.currency) if deals else ""
+        print(f"   {stats['count']} listings | typical {cur}{stats['median']:.2f} "
+              f"(middle half {cur}{stats['p25']:.2f}-{cur}{stats['p75']:.2f}) | "
+              f"cheapest {cur}{stats['low']:.2f}")
+        if not deals:
+            print("   no listings well under the typical price right now")
+        for d in deals[:top]:
+            x = d.listing
+            c = sym(x.currency)
+            print(f"   {d.discount:>4.0%} under  {c}{x.total:>7.2f}  {x.title[:50]:<50} "
+                  f"{x.size[:8]:<8} {x.condition[:18]}")
+            print(f"              {x.url}")
+
+
+def write_csv(deals: list[Deal], path: Path) -> None:
+    with path.open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["search", "category", "discount_pct", "total_price", "asking_price", "median",
+                    "currency", "title", "brand", "size", "condition", "favourites",
+                    "seller", "url"])
+        for d in deals:
+            x = d.listing
+            w.writerow([d.search, d.category, round(d.discount * 100), x.total, x.price,
+                        round(d.median, 2), x.currency, x.title, x.brand, x.size,
+                        x.condition, x.favourites, x.seller, x.url])
+
+
+def write_html(results: list[tuple[Search, dict, list[Deal]]], path: Path) -> None:
+    e = html.escape
+    sections = []
+    for s, stats, deals in results:
+        if "median" in stats:
+            cur = sym(deals[0].listing.currency) if deals else ""
+            summary = (f"{stats['count']} listings · typical {cur}{stats['median']:.2f} · "
+                       f"middle half {cur}{stats['p25']:.2f}–{cur}{stats['p75']:.2f}")
+        else:
+            summary = f"{stats['count']} listings: too few to price"
+        cards = "".join(
+            f'<a class="card" href="{e(d.listing.url)}" target="_blank" rel="noopener">'
+            f'<img src="{e(d.listing.photo)}" alt="" loading="lazy">'
+            f'<span class="off">{d.discount:.0%} under</span>'
+            f'<b>{sym(d.listing.currency)}{d.listing.total:.2f}</b>'
+            f'<span class="t">{e(d.listing.title)}</span>'
+            f'<span class="m">{e(" · ".join(p for p in (d.listing.size, d.listing.condition) if p))}</span>'
+            f'</a>'
+            for d in deals
+        ) or '<p class="none">Nothing well under the typical price right now.</p>'
+        sections.append(
+            f'<section><h2>{e(s.name)} <small>{e(s.category)}</small></h2>'
+            f'<p class="sum">{e(summary)}</p><div class="grid">{cards}</div></section>'
+        )
+    path.write_text(f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vinted Scout report</title>
+<style>
+ body{{font:15px/1.4 system-ui,sans-serif;margin:0;padding:24px;background:#f6f6f4;color:#1d1d1b}}
+ h1{{margin:0 0 4px}} h2{{margin:32px 0 2px}} h2 small{{color:#777;font-weight:400;font-size:14px}}
+ .sum{{color:#555;margin:0 0 12px}} .none{{color:#777}}
+ .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}}
+ .card{{background:#fff;border-radius:10px;overflow:hidden;text-decoration:none;color:inherit;
+   display:flex;flex-direction:column;box-shadow:0 1px 2px #0002}}
+ .card:hover{{box-shadow:0 2px 8px #0003}}
+ .card img{{width:100%;aspect-ratio:3/4;object-fit:cover;background:#ddd}}
+ .card b,.card .t,.card .m,.card .off{{padding:0 10px}}
+ .off{{color:#0a7d4f;font-weight:600;margin-top:8px}} .card b{{font-size:18px}}
+ .t{{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}} .m{{color:#777;font-size:13px;padding-bottom:10px!important}}
+</style></head><body>
+<h1>Vinted Scout</h1><p class="sum">Generated {time.strftime('%d %b %Y %H:%M')}. Prices include buyer protection, not postage.</p>
+{''.join(sections)}
+</body></html>""")
+
+
+def notify_discord(webhook: str, deals: list[Deal]) -> None:
+    for d in deals[:10]:   # Discord caps the rate; keep alerts short
+        x = d.listing
+        body = json.dumps({"embeds": [{
+            "title": f"{d.discount:.0%} under: {x.title}"[:250],
+            "url": x.url,
+            "description": (f"**{sym(x.currency)}{x.total:.2f}** (typical "
+                            f"{sym(x.currency)}{d.median:.2f})\n{x.size} · {x.condition}\n"
+                            f"Search: {d.search}"),
+            "thumbnail": {"url": x.photo} if x.photo else None,
+        }]}).encode()
+        req = urllib.request.Request(webhook, data=body, headers={
+            "Content-Type": "application/json", "User-Agent": "vinted-scout"})
+        try:
+            urllib.request.urlopen(req, timeout=10).close()
+        except urllib.error.URLError as e:
+            print(f"   (Discord alert failed: {e})", file=sys.stderr)
+        time.sleep(1)
+
+
+# --------------------------------------------------------------------------- #
+# Commands
+# --------------------------------------------------------------------------- #
+def run_scan(settings: dict, searches: list[Search], client: VintedClient,
+             only_category: str | None = None) -> list[tuple[Search, dict, list[Deal]]]:
+    threshold = settings.get("deal_threshold", 0.7)
+    pages = settings.get("pages", 2)
+    results = []
+    for s in searches:
+        if only_category and s.category.lower() != only_category.lower():
+            continue
+        print(f"Checking {s.name}...", file=sys.stderr)
+        try:
+            listings = client.fetch_all(s, s.pages or pages)
+        except VintedError as e:
+            print(f"   {e}", file=sys.stderr)
+            if "403" in str(e) or "Could not reach" in str(e):
+                break
+            continue
+        deals, stats = find_deals(listings, s, s.deal_threshold or threshold,
+                                  settings.get("min_sample", 8))
+        results.append((s, stats, deals))
+    return results
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description="Find underpriced listings on Vinted.")
+    p.add_argument("--config", default=str(Path(__file__).with_name("watchlist.json")))
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sc = sub.add_parser("scan", help="run every search in the watchlist once")
+    sc.add_argument("--category", help="only run searches with this category label")
+    sc.add_argument("--top", type=int, default=8, help="deals to print per search")
+    sc.add_argument("--csv", help="write all deals to this CSV file")
+    sc.add_argument("--html", help="write a report page with photos to this file")
+
+    w = sub.add_parser("watch", help="keep scanning and alert only on new deals")
+    w.add_argument("--every", type=float, default=15, help="minutes between scans (default 15)")
+    w.add_argument("--category")
+
+    q = sub.add_parser("search", help="one-off search without editing the watchlist")
+    q.add_argument("query")
+    q.add_argument("--min-price", type=float)
+    q.add_argument("--max-price", type=float)
+    q.add_argument("--exclude", nargs="*", default=[])
+    q.add_argument("--threshold", type=float, help="e.g. 0.7 = at least 30%% under typical")
+    q.add_argument("--pages", type=int, default=3)
+    q.add_argument("--top", type=int, default=15)
+
+    args = p.parse_args(argv)
+    cfg_path = Path(args.config)
+    if cfg_path.exists():
+        settings, searches = load_config(cfg_path)
+    elif args.cmd == "search":
+        settings, searches = {}, []
+    else:
+        raise SystemExit(f"No watchlist at {cfg_path}. Copy watchlist.example.json to watchlist.json.")
+
+    client = VintedClient(settings.get("domain", "www.vinted.co.uk"),
+                          settings.get("delay_seconds", 2.0))
+
+    if args.cmd == "search":
+        s = Search(name=args.query, query=args.query, min_price=args.min_price,
+                   max_price=args.max_price, exclude=args.exclude,
+                   deal_threshold=args.threshold, pages=args.pages)
+        print_report(run_scan(settings, [s], client), args.top)
+        return 0
+
+    if args.cmd == "scan":
+        results = run_scan(settings, searches, client, args.category)
+        print_report(results, args.top)
+        all_deals = [d for _, _, ds in results for d in ds]
+        if args.csv:
+            write_csv(all_deals, Path(args.csv))
+            print(f"\nWrote {len(all_deals)} deals to {args.csv}")
+        if args.html:
+            write_html(results, Path(args.html))
+            print(f"Wrote report to {args.html}")
+        return 0
+
+    # watch
+    seen_path = cfg_path.with_name(".seen_ids.json")
+    seen: set[int] = set(json.loads(seen_path.read_text())) if seen_path.exists() else set()
+    webhook = settings.get("discord_webhook", "")
+    first = not seen
+    while True:
+        results = run_scan(settings, searches, client, args.category)
+        fresh = [d for _, _, ds in results for d in ds if d.listing.id not in seen]
+        seen.update(d.listing.id for d in fresh)
+        seen_path.write_text(json.dumps(sorted(seen)[-20000:]))
+        if fresh and not first:
+            print(f"\n{time.strftime('%H:%M')}  {len(fresh)} new deal(s):")
+            for d in fresh:
+                x = d.listing
+                print(f"   {d.discount:.0%} under  {sym(x.currency)}{x.total:.2f}  {x.title[:60]}  {x.url}")
+            if webhook:
+                notify_discord(webhook, fresh)
+        elif first:
+            print(f"\nFirst pass: remembered {len(fresh)} current deals; "
+                  "you'll be alerted to new ones from now on.")
+        first = False
+        time.sleep(args.every * 60)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)

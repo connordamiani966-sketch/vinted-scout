@@ -1,0 +1,70 @@
+{
+  "settings": {
+    "domain": "www.vinted.co.uk",
+    "deal_threshold": 0.7,
+    "pages": 2,
+    "min_sample": 8,
+    "delay_seconds": 2.5,
+    "discord_webhook": ""
+  },
+  "searches": [
+    {
+      "name": "Nike Dunk Low",
+      "category": "shoes",
+      "query": "nike dunk low",
+      "min_price": 20,
+      "must_include": ["dunk"],
+      "exclude": ["box only", "laces", "kids", "toddler", "replica", "fake"]
+    },
+    {
+      "name": "New Balance 550",
+      "category": "shoes",
+      "query": "new balance 550",
+      "min_price": 20,
+      "must_include": ["550"],
+      "exclude": ["kids", "box only"]
+    },
+    {
+      "name": "Stone Island jumper",
+      "category": "clothing",
+      "query": "stone island jumper",
+      "min_price": 30,
+      "must_include": ["stone island"],
+      "exclude": ["badge only", "patch", "kids", "junior"],
+      "conditions": ["new_with_tags", "new_without_tags", "very_good"]
+    },
+    {
+      "name": "Carhartt WIP jacket",
+      "category": "clothing",
+      "query": "carhartt wip jacket",
+      "min_price": 20,
+      "must_include": ["carhartt"],
+      "exclude": ["kids"]
+    },
+    {
+      "name": "Ralph Lauren cap",
+      "category": "accessories",
+      "query": "ralph lauren cap",
+      "min_price": 5,
+      "must_include": ["cap"],
+      "exclude": ["kids", "baby"]
+    },
+    {
+      "name": "Pokemon Evolving Skies booster",
+      "category": "trading cards",
+      "query": "evolving skies booster pack sealed",
+      "min_price": 5,
+      "must_include": ["evolving skies"],
+      "exclude": ["empty", "opened", "code card", "proxy", "wrapper"],
+      "deal_threshold": 0.8
+    },
+    {
+      "name": "Charizard cards",
+      "category": "trading cards",
+      "query": "charizard pokemon card",
+      "min_price": 3,
+      "must_include": ["charizard"],
+      "exclude": ["proxy", "fake", "custom", "orica", "sleeve", "binder"]
+    }
+  ]
+}

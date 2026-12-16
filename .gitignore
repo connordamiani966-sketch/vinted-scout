@@ -1,0 +1,5 @@
+watchlist.json
+.seen_ids.json
+*.csv
+report*.html
+__pycache__/

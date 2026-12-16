@@ -21,6 +21,7 @@ import html
 import http.cookiejar
 import json
 import random
+import re
 import statistics
 import sys
 import time
@@ -135,17 +136,71 @@ class VintedError(RuntimeError):
     pass
 
 
-class VintedClient:
-    """Talks to Vinted's public web API the same way the website does.
+CURRENCY_SYMBOLS = {"£": "GBP", "€": "EUR", "$": "USD", "zł": "PLN", "Kč": "CZK",
+                    "Ft": "HUF", "lei": "RON", "kr": "SEK"}
 
-    Vinted hands out an anonymous session cookie on the homepage; the catalog
-    API needs it. We fetch it once and refresh it if the API says 401.
+# How a listing is described on Vinted's search page, e.g.
+# "Panda dunks, brand: Nike, condition: Very good, size: 9, 32.00 £, 34.30 £"
+_ALT = re.compile(
+    r"^(?P<title>.*?)(?:, brand: (?P<brand>.*?))?(?:, condition: (?P<cond>[^,]*?))?"
+    r"(?:, size: (?P<size>.*?))?, (?P<c1>[^\d\s]*)\s?(?P<price>\d[\d.,\u00a0\u202f ]*?)\s?(?P<c2>[^\d\s,]*)"
+    r", [^\d\s]*\s?(?P<total>\d[\d.,\u00a0\u202f ]*?)\s?[^\d\s,]*$"
+)
+
+
+def _number(text: str) -> float:
+    t = re.sub(r"[\s\u00a0\u202f]", "", text)
+    if "," in t and "." in t:            # 1.234,50 or 1,234.50
+        t = t.replace(".", "").replace(",", ".") if t.rfind(",") > t.rfind(".") else t.replace(",", "")
+    elif "," in t:
+        t = t.replace(",", ".")
+    return float(t)
+
+
+def parse_catalog_page(page: str, base: str) -> list[Listing]:
+    """Read the listings out of a Vinted search page (www.vinted.co.uk/catalog?...)."""
+    out: dict[int, Listing] = {}
+    for chunk in re.split(r'(?=data-testid="product-item-id-\d+")', page)[1:]:
+        m_id = re.match(r'data-testid="product-item-id-(\d+)"', chunk)
+        img = re.search(r'<img[^>]*data-testid="product-item-id-\d+--image--img"[^>]*>', chunk)
+        if not m_id or not img:
+            continue
+        alt = re.search(r'alt="([^"]*)"', img.group(0))
+        m = _ALT.match(html.unescape(alt.group(1))) if alt else None
+        if not m:
+            continue
+        src = re.search(r'src="([^"]*)"', img.group(0))
+        href = re.search(r'href="(/items/[^"?]*)', chunk)
+        fav = re.search(r"favourited by (\d+)", chunk)
+        symbol = (m["c1"] or m["c2"] or "").strip()
+        try:
+            price, total = _number(m["price"]), _number(m["total"])
+        except ValueError:
+            continue
+        item_id = int(m_id.group(1))
+        out[item_id] = Listing(
+            id=item_id, title=m["title"], price=price, total=total,
+            currency=CURRENCY_SYMBOLS.get(symbol, symbol),
+            brand=m["brand"] or "", size=m["size"] or "", condition=m["cond"] or "",
+            url=base + href.group(1) if href else f"{base}/items/{item_id}",
+            photo=html.unescape(src.group(1)) if src else "",
+            favourites=int(fav.group(1)) if fav else 0, seller="",
+        )
+    return list(out.values())
+
+
+class VintedClient:
+    """Fetches Vinted search results the way a browser does.
+
+    By default it reads Vinted's normal search page (source "page"). The older
+    JSON API (source "api") is kept as an option in case it comes back.
     """
 
     def __init__(self, domain: str = "www.vinted.co.uk", delay: float = 2.0,
-                 api_path: str = "/api/v2/catalog/items"):
+                 api_path: str = "/api/v2/catalog/items", source: str = "page"):
         self.base = f"https://{domain}"
         self.api_path = api_path
+        self.source = source
         self.delay = delay
         self.jar = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
@@ -162,84 +217,96 @@ class VintedClient:
             "Accept-Language": "en-GB,en;q=0.9",
         })
         try:
-            with self.opener.open(req, timeout=20) as resp:
+            with self.opener.open(req, timeout=30) as resp:
                 return resp.read()
         finally:
             self._last = time.time()
 
-    def _session(self) -> None:
-        try:
-            self._open(self.base + "/", "text/html")
-        except urllib.error.HTTPError as e:
-            if e.code == 403:
-                raise VintedError(
-                    "Vinted refused the request (403). This usually means it blocked "
-                    "this IP as a bot; run it from your home connection, not a server."
-                ) from e
-            raise VintedError(f"Vinted homepage returned {e.code}") from e
-        except urllib.error.URLError as e:
-            raise VintedError(f"Could not reach Vinted: {e.reason}") from e
-        self._have_session = True
-
-    def search(self, s: Search, page: int = 1, per_page: int = 96) -> list[dict]:
-        if not self._have_session:
-            self._session()
-        params: list[tuple[str, str]] = [
-            ("search_text", s.query),
-            ("page", str(page)),
-            ("per_page", str(per_page)),
-            ("order", "newest_first"),
-        ]
-        if s.min_price is not None:
-            params.append(("price_from", str(s.min_price)))
-        if s.max_price is not None:
-            params.append(("price_to", str(s.max_price)))
-        for key, ids in (("catalog_ids", s.catalog_ids), ("brand_ids", s.brand_ids),
-                         ("size_ids", s.size_ids),
-                         ("status_ids", [CONDITIONS[c] for c in s.conditions if c in CONDITIONS])):
-            if ids:
-                params.append((key, ",".join(str(i) for i in ids)))
-        url = f"{self.base}{self.api_path}?{urllib.parse.urlencode(params)}"
-
+    def _get(self, url: str, accept: str, what: str) -> bytes:
         for attempt in range(3):
             try:
-                body = self._open(url, "application/json")
-                return json.loads(body).get("items", [])
+                return self._open(url, accept)
             except urllib.error.HTTPError as e:
-                if e.code == 401:            # session cookie expired
+                if e.code == 401 and self.source == "api":
                     self._session()
                 elif e.code == 429:          # too fast: back off
+                    print("   Vinted says slow down; waiting...", file=sys.stderr)
                     time.sleep(30 * (attempt + 1))
                 elif e.code == 403:
                     raise VintedError(
-                        "Vinted refused the request (403). This usually means it blocked "
-                        "this IP as a bot; run it from your home connection, not a server."
+                        "Vinted refused the request (403). It has probably flagged this "
+                        "connection as a bot. Wait an hour, raise delay_seconds, and run "
+                        "it from your home connection, not a server."
                     ) from e
                 elif e.code == 404:
-                    raise VintedError(
-                        f"Vinted answered 404 for {self.api_path}. Either Vinted moved its search "
-                        "API or it is turning this connection away. Try from your home "
-                        "connection; if it still fails, set settings.api_path in the watchlist."
-                    ) from e
+                    raise VintedError(f"Vinted answered 404 for {what}.") from e
                 else:
-                    raise VintedError(f"Vinted API error {e.code} for {s.name!r}") from e
+                    raise VintedError(f"Vinted answered {e.code} for {what}") from e
             except urllib.error.URLError as e:
                 if attempt == 2:
                     raise VintedError(f"Could not reach Vinted: {e.reason}") from e
                 time.sleep(5)
-        raise VintedError(f"Gave up on {s.name!r} after retries")
+        raise VintedError(f"Gave up on {what} after retries")
+
+    def _session(self) -> None:
+        self._get(self.base + "/", "text/html", "the Vinted homepage")
+        self._have_session = True
+
+    def _filters(self, s: Search, page: int, array_style: bool) -> list[tuple[str, str]]:
+        params: list[tuple[str, str]] = [("search_text", s.query), ("page", str(page)),
+                                         ("order", "newest_first")]
+        if s.min_price is not None:
+            params.append(("price_from", str(s.min_price)))
+        if s.max_price is not None:
+            params.append(("price_to", str(s.max_price)))
+        groups = (("catalog[]" if array_style else "catalog_ids", s.catalog_ids),
+                  ("brand_ids", s.brand_ids), ("size_ids", s.size_ids),
+                  ("status_ids", [CONDITIONS[c] for c in s.conditions if c in CONDITIONS]))
+        for key, ids in groups:
+            if not ids:
+                continue
+            if array_style:
+                key = key if key.endswith("[]") else key + "[]"
+                params += [(key, str(i)) for i in ids]
+            else:
+                params.append((key, ",".join(str(i) for i in ids)))
+        return params
+
+    def search_page(self, s: Search, page: int = 1) -> list[Listing]:
+        url = f"{self.base}/catalog?{urllib.parse.urlencode(self._filters(s, page, True))}"
+        text = self._get(url, "text/html", f"the search page for {s.name!r}").decode("utf-8", "replace")
+        items = parse_catalog_page(text, self.base)
+        if not items and "product-item-id-" in text:
+            raise VintedError("Vinted changed how its search page lists items; "
+                              "Vinted Scout needs updating to read it.")
+        return items
+
+    def search_api(self, s: Search, page: int = 1) -> list[Listing]:
+        if not self._have_session:
+            self._session()
+        params = self._filters(s, page, False) + [("per_page", "96")]
+        url = f"{self.base}{self.api_path}?{urllib.parse.urlencode(params)}"
+        body = self._get(url, "application/json", self.api_path)
+        out = []
+        for raw in json.loads(body).get("items", []):
+            try:
+                out.append(Listing.from_api(raw))
+            except (KeyError, ValueError):
+                continue
+        return out
+
+    def search(self, s: Search, page: int = 1) -> list[Listing]:
+        if self.source == "api":
+            return self.search_api(s, page)
+        return self.search_page(s, page)
 
     def fetch_all(self, s: Search, pages: int) -> list[Listing]:
         seen: dict[int, Listing] = {}
         for page in range(1, pages + 1):
             items = self.search(s, page)
-            for raw in items:
-                try:
-                    item = Listing.from_api(raw)
-                except (KeyError, ValueError):
-                    continue
-                seen[item.id] = item
-            if len(items) < 20:   # ran out of results
+            new = [x for x in items if x.id not in seen]
+            seen.update((x.id, x) for x in items)
+            if len(items) < 20 or not new:   # ran out of results
                 break
         return list(seen.values())
 
@@ -424,7 +491,7 @@ def run_scan(settings: dict, searches: list[Search], client: VintedClient,
             listings = client.fetch_all(s, s.pages or pages)
         except VintedError as e:
             print(f"   {e}", file=sys.stderr)
-            if any(k in str(e) for k in ("403", "404", "Could not reach")):
+            if any(k in str(e) for k in ("403", "Could not reach", "changed how")):
                 break
             continue
         deals, stats = find_deals(listings, s, s.deal_threshold or threshold,
@@ -468,7 +535,8 @@ def main(argv: list[str] | None = None) -> int:
 
     client = VintedClient(settings.get("domain", "www.vinted.co.uk"),
                           settings.get("delay_seconds", 2.0),
-                          settings.get("api_path", "/api/v2/catalog/items"))
+                          settings.get("api_path", "/api/v2/catalog/items"),
+                          settings.get("source", "page"))
 
     if args.cmd == "search":
         s = Search(name=args.query, query=args.query, min_price=args.min_price,

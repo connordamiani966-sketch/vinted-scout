@@ -61,6 +61,20 @@ class ScoutTests(unittest.TestCase):
         self.assertIn("Dunk &lt;b&gt;", text)
         self.assertIn("50% under", text)
 
+    def test_reads_search_page(self):
+        def card(i, alt, fav=0):
+            return (f'<div class="box" data-testid="product-item-id-{i}"><img src="https://img/{i}.webp" '
+                    f'alt="{alt}" class="x" data-testid="product-item-id-{i}--image--img"/>'
+                    f'<a href="/items/{i}-thing?referrer=catalog">x</a>'
+                    f'<button aria-label="Add to favourites, favourited by {fav} users"></button></div>')
+        page = "<html>" + card(1, "Panda dunks, brand: Nike, condition: Very good, size: 9, 32.00 £, 34.30 £", 5) \
+            + card(2, "Box, logo &amp; laces, condition: Good, 1.234,50 €, 1.300,00 €") + "</html>"
+        a, b = vs.parse_catalog_page(page, "https://www.vinted.co.uk")
+        self.assertEqual((a.id, a.title, a.brand, a.size, a.condition), (1, "Panda dunks", "Nike", "9", "Very good"))
+        self.assertEqual((a.price, a.total, a.currency, a.favourites), (32.0, 34.3, "GBP", 5))
+        self.assertEqual(a.url, "https://www.vinted.co.uk/items/1-thing")
+        self.assertEqual((b.title, b.brand, b.price, b.total, b.currency), ("Box, logo & laces", "", 1234.5, 1300.0, "EUR"))
+
 
 if __name__ == "__main__":
     unittest.main()

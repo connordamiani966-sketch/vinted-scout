@@ -22,7 +22,7 @@ You need Python 3.10 or newer. Nothing else to install.
 cp watchlist.example.json watchlist.json   # then edit it
 ```
 
-**Run it on your own computer or home connection.** Vinted blocks most cloud/server IPs.
+**Run it on your own computer** if Vinted ever starts refusing requests (403); it treats home connections more kindly than servers.
 
 ## Easiest way: double-click
 
@@ -53,7 +53,8 @@ webhook URL in `settings.discord_webhook`, new deals are also posted to that Dis
 | `deal_threshold` | 0.7 = flag listings at least 30% under the typical price |
 | `pages` | pages of 96 listings per search (more pages = better typical price, slower) |
 | `min_sample` | don't judge prices with fewer matching listings than this |
-| `api_path` | Vinted's search API path; only change it if Vinted moves it (default `/api/v2/catalog/items`) |
+| `source` | `page` (default) reads Vinted's normal search page; `api` uses the old JSON API, which Vinted currently answers with 404 |
+| `api_path` | path of that old API, only used with `source: api` |
 | `delay_seconds` | pause between requests; keep it at 2 or more so Vinted doesn't block you |
 
 Each search:
@@ -80,6 +81,6 @@ python3 -m unittest discover -s tests
 
 ## A note on Vinted's rules
 
-This uses the same public API the Vinted website uses, without logging in. Vinted's terms
+This reads Vinted's public search pages, the same ones you see in a browser, without logging in. Vinted's terms
 don't welcome automated access, so keep the delay high and the searches few. Use it for your
 own research, and expect it to need a tweak if Vinted changes their API.

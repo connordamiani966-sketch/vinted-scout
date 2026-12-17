@@ -26,6 +26,7 @@ import re
 import statistics
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -365,11 +366,18 @@ class VintedClient:
 # --------------------------------------------------------------------------- #
 # Pricing logic
 # --------------------------------------------------------------------------- #
+def norm(text: str) -> str:
+    """Lowercase, drop accents and apostrophes: "Stüssy" -> "stussy", "Arc'teryx" -> "arcteryx"."""
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return re.sub(r"['’`]", "", text.lower())
+
+
 def relevant(item: Listing, s: Search) -> bool:
-    title = f"{item.title} {item.brand}".lower()
-    if any(word.lower() in title for word in s.exclude):
+    title = norm(f"{item.title} {item.brand}")
+    if any(norm(word) in title for word in s.exclude):
         return False
-    if not all(word.lower() in title for word in s.must_include):
+    if not all(norm(word) in title for word in s.must_include):
         return False
     return item.total > 0
 
@@ -383,7 +391,8 @@ def find_deals(listings: list[Listing], s: Search, threshold: float,
     """
     pool = [x for x in listings if relevant(x, s)]
     prices = sorted(x.total for x in pool)
-    stats = {"count": len(prices), "max_id": max((x.id for x in listings), default=0)}
+    stats = {"count": len(prices), "max_id": max((x.id for x in listings), default=0),
+             "currency": pool[0].currency if pool else ""}
     if len(prices) < min_sample:
         return [], stats
     cut = len(prices) // 10
@@ -433,7 +442,7 @@ def print_report(results: list[tuple[Search, dict, list[Deal]]], top: int) -> No
             print(f"   only {stats['count']} matching listings, too few to price. "
                   "Loosen the filters or add pages.")
             continue
-        cur = sym(deals[0].listing.currency) if deals else ""
+        cur = sym(stats.get("currency", ""))
         print(f"   {stats['count']} listings | typical {cur}{stats['median']:.2f} "
               f"(middle half {cur}{stats['p25']:.2f}-{cur}{stats['p75']:.2f}) | "
               f"cheapest {cur}{stats['low']:.2f}")
@@ -465,7 +474,7 @@ def write_html(results: list[tuple[Search, dict, list[Deal]]], path: Path) -> No
     sections = []
     for s, stats, deals in results:
         if "median" in stats:
-            cur = sym(deals[0].listing.currency) if deals else ""
+            cur = sym(stats.get("currency", ""))
             summary = (f"{stats['count']} listings · typical {cur}{stats['median']:.2f} · "
                        f"middle half {cur}{stats['p25']:.2f}–{cur}{stats['p75']:.2f}")
         else:

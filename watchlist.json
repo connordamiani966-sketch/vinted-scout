@@ -14,49 +14,574 @@
       "category": "shoes",
       "query": "nike dunk low",
       "min_price": 20,
-      "must_include": ["dunk"],
-      "exclude": ["box only", "laces", "kids", "toddler", "replica", "fake"]
+      "must_include": [
+        "dunk"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "box only",
+        "laces",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Nike Air Force 1",
+      "category": "shoes",
+      "query": "nike air force 1",
+      "min_price": 20,
+      "must_include": [
+        "force"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "box only",
+        "laces",
+        "replica",
+        "fake",
+        "1:1",
+        " rep ",
+        "custom"
+      ]
+    },
+    {
+      "name": "Air Jordan 1",
+      "category": "shoes",
+      "query": "air jordan 1",
+      "min_price": 30,
+      "must_include": [
+        "jordan"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "box only",
+        "laces",
+        "replica",
+        "fake",
+        "1:1",
+        " rep ",
+        "jordan 3",
+        "jordan 4",
+        "jordan 5",
+        "jordan 6",
+        "jordan 11",
+        "jordan 12",
+        "jordan 13"
+      ]
+    },
+    {
+      "name": "Adidas Samba",
+      "category": "shoes",
+      "query": "adidas samba",
+      "min_price": 20,
+      "must_include": [
+        "samba"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "box only",
+        "laces",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "New Balance 530",
+      "category": "shoes",
+      "query": "new balance 530",
+      "min_price": 15,
+      "must_include": [
+        "530"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "box only",
+        "laces",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
     },
     {
       "name": "New Balance 550",
       "category": "shoes",
       "query": "new balance 550",
       "min_price": 20,
-      "must_include": ["550"],
-      "exclude": ["kids", "box only"]
+      "must_include": [
+        "550"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "box only",
+        "laces",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Salomon XT-6",
+      "category": "shoes",
+      "query": "salomon xt-6",
+      "min_price": 40,
+      "must_include": [
+        "salomon"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "box only",
+        "laces",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Nike Tech Fleece",
+      "category": "clothing",
+      "query": "nike tech fleece",
+      "min_price": 20,
+      "must_include": [
+        "tech"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Adidas tracksuit",
+      "category": "clothing",
+      "query": "adidas tracksuit",
+      "min_price": 10,
+      "must_include": [
+        "adidas",
+        "tracksuit"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Carhartt jacket",
+      "category": "clothing",
+      "query": "carhartt jacket",
+      "min_price": 20,
+      "must_include": [
+        "carhartt",
+        "jacket"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "The North Face puffer",
+      "category": "clothing",
+      "query": "north face puffer jacket",
+      "min_price": 30,
+      "must_include": [
+        "north face"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Stüssy hoodie",
+      "category": "clothing",
+      "query": "stussy hoodie",
+      "min_price": 15,
+      "must_include": [
+        "stussy"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Patagonia fleece",
+      "category": "clothing",
+      "query": "patagonia fleece",
+      "min_price": 15,
+      "must_include": [
+        "patagonia"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Arc'teryx jacket",
+      "category": "clothing",
+      "query": "arcteryx jacket",
+      "min_price": 40,
+      "must_include": [
+        "arcteryx"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
     },
     {
       "name": "Stone Island jumper",
       "category": "clothing",
       "query": "stone island jumper",
       "min_price": 30,
-      "must_include": ["stone island"],
-      "exclude": ["badge only", "patch", "kids", "junior"],
-      "conditions": ["new_with_tags", "new_without_tags", "very_good"]
+      "must_include": [
+        "stone island"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep ",
+        "badge only",
+        "patch"
+      ]
     },
     {
-      "name": "Carhartt WIP jacket",
+      "name": "Corteiz",
       "category": "clothing",
-      "query": "carhartt wip jacket",
+      "query": "corteiz",
       "min_price": 20,
-      "must_include": ["carhartt"],
-      "exclude": ["kids"]
+      "must_include": [
+        "corteiz"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Lululemon leggings",
+      "category": "clothing",
+      "query": "lululemon leggings",
+      "min_price": 15,
+      "must_include": [
+        "lululemon"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Gymshark leggings",
+      "category": "clothing",
+      "query": "gymshark leggings",
+      "min_price": 8,
+      "must_include": [
+        "gymshark"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Ralph Lauren jumper",
+      "category": "clothing",
+      "query": "ralph lauren jumper",
+      "min_price": 15,
+      "must_include": [
+        "ralph lauren"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Levi's 501 jeans",
+      "category": "clothing",
+      "query": "levis 501 jeans",
+      "min_price": 10,
+      "must_include": [
+        "501"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Lacoste polo",
+      "category": "clothing",
+      "query": "lacoste polo",
+      "min_price": 10,
+      "must_include": [
+        "lacoste",
+        "polo"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
     },
     {
       "name": "Ralph Lauren cap",
       "category": "accessories",
       "query": "ralph lauren cap",
       "min_price": 5,
-      "must_include": ["cap"],
-      "exclude": ["kids", "baby"]
+      "must_include": [
+        "cap"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Coach bag",
+      "category": "accessories",
+      "query": "coach bag",
+      "min_price": 20,
+      "must_include": [
+        "coach"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep ",
+        "coach jacket",
+        "coaches jacket"
+      ]
     },
     {
       "name": "Pokemon Evolving Skies booster",
       "category": "trading cards",
       "query": "evolving skies booster pack sealed",
       "min_price": 5,
-      "must_include": ["evolving skies"],
-      "exclude": ["empty", "opened", "code card", "proxy", "wrapper"],
+      "must_include": [
+        "evolving skies"
+      ],
+      "exclude": [
+        "empty",
+        "opened",
+        "code card",
+        "proxy",
+        "wrapper"
+      ],
       "deal_threshold": 0.8
     },
     {
@@ -64,8 +589,17 @@
       "category": "trading cards",
       "query": "charizard pokemon card",
       "min_price": 3,
-      "must_include": ["charizard"],
-      "exclude": ["proxy", "fake", "custom", "orica", "sleeve", "binder"]
+      "must_include": [
+        "charizard"
+      ],
+      "exclude": [
+        "proxy",
+        "fake",
+        "custom",
+        "orica",
+        "sleeve",
+        "binder"
+      ]
     }
   ]
 }

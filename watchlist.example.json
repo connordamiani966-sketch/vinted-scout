@@ -385,6 +385,35 @@
       ]
     },
     {
+      "name": "The North Face Nuptse",
+      "category": "clothing",
+      "query": "north face nuptse",
+      "min_price": 40,
+      "must_include": [
+        "nuptse"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep ",
+        "vest",
+        "gilet",
+        "boots",
+        "bootie",
+        "slippers",
+        "mules"
+      ]
+    },
+    {
       "name": "Stüssy hoodie",
       "category": "clothing",
       "query": "stussy hoodie",
@@ -485,6 +514,30 @@
       "min_price": 20,
       "must_include": [
         "corteiz"
+      ],
+      "exclude": [
+        "kids",
+        "junior",
+        "boys",
+        "girls",
+        "toddler",
+        "baby",
+        "years",
+        "yrs",
+        "replica",
+        "fake",
+        "1:1",
+        " rep "
+      ]
+    },
+    {
+      "name": "Corteiz cargos",
+      "category": "clothing",
+      "query": "corteiz cargos",
+      "min_price": 20,
+      "must_include": [
+        "corteiz",
+        "cargo"
       ],
       "exclude": [
         "kids",

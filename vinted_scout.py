@@ -572,7 +572,7 @@ def deal_embed(d: Deal) -> dict:
 
 
 def notify_discord(webhook: str, deals: list[Deal], client: "VintedClient | None" = None) -> None:
-    for d in deals[:10]:   # keep bursts short
+    for d in deals[:25]:   # keep bursts short
         if client:
             client.enrich(d.listing)
         embed = deal_embed(d)
@@ -585,9 +585,9 @@ def notify_discord(webhook: str, deals: list[Deal], client: "VintedClient | None
         sep = "&" if "?" in webhook else "?"
         if not _post_discord(f"{webhook}{sep}with_components=true", button, quiet_400=True):
             _post_discord(webhook, {"embeds": [embed]})
-        time.sleep(1)
-    if len(deals) > 10:
-        _post_discord(webhook, {"content": f"...and {len(deals) - 10} more new deals."})
+        time.sleep(1.5)        # stay under Discord's limit of 5 posts per 2 seconds
+    if len(deals) > 25:
+        _post_discord(webhook, {"content": f"...and {len(deals) - 25} more new deals."})
 
 
 # --------------------------------------------------------------------------- #

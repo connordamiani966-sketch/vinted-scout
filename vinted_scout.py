@@ -515,25 +515,81 @@ def write_html(results: list[tuple[Search, dict, list[Deal]]], path: Path) -> No
 </body></html>""")
 
 
-def _post_discord(webhook: str, payload: dict, quiet_400: bool = False) -> bool:
-    req = urllib.request.Request(webhook, data=json.dumps(payload).encode(), headers={
+STATUS_THREAD = "📢 Vinted Scout"
+
+
+def _send(url: str, payload: dict) -> tuple[int, dict | None]:
+    """POST to Discord. Returns (HTTP status, JSON reply if any); status 0 = no connection."""
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={
         "Content-Type": "application/json", "User-Agent": "vinted-scout (python)"})
     for attempt in range(3):
         try:
-            urllib.request.urlopen(req, timeout=15).close()
-            return True
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                body = resp.read()
+                return resp.status, (json.loads(body) if body else None)
         except urllib.error.HTTPError as e:
             if e.code == 429:                       # Discord rate limit: wait and retry
                 time.sleep(2 * (attempt + 1))
                 continue
-            if e.code == 400 and quiet_400:
-                return False
-            hint = " (check the webhook link in watchlist.json)" if e.code in (401, 404) else ""
-            print(f"   Discord alert failed: {e.code}{hint}", file=sys.stderr)
-            return False
+            return e.code, None
         except urllib.error.URLError as e:
             print(f"   Discord alert failed: {e.reason}", file=sys.stderr)
-            return False
+            return 0, None
+    return 429, None
+
+
+def _with(url: str, **params) -> str:
+    extra = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
+    return url + ("&" if "?" in url else "?") + extra if extra else url
+
+
+def _post_discord(webhook: str, payload: dict, threads: dict | None = None,
+                  topic: str | None = None) -> bool:
+    """Post one message.
+
+    If the webhook belongs to a Discord *forum* channel, the message goes into a thread
+    named `topic` (one thread per search, created on first use; their ids are kept in
+    `threads`). In an ordinary text channel it is posted straight into the channel.
+    Link buttons are tried first and dropped if Discord refuses them.
+    """
+    flags = threads if threads is not None else {}
+
+    def attempt(**params) -> tuple[int, dict | None]:
+        if "components" in payload and flags.get("_buttons") is not False:
+            status, body = _send(_with(webhook, with_components="true", **params), payload)
+            if status != 400:
+                return status, body
+            plain = {k: v for k, v in payload.items() if k != "components"}
+            status, body = _send(_with(webhook, **params), plain)
+            if status in (200, 204):
+                flags["_buttons"] = False           # this webhook can't send buttons
+            return status, body
+        plain = {k: v for k, v in payload.items() if k != "components"}
+        return _send(_with(webhook, **params), plain)
+
+    status = 0
+    if topic and flags.get("_forum") is not False:
+        thread_id = flags.get(topic)
+        if thread_id:
+            status, _ = attempt(thread_id=thread_id)
+            if status in (200, 204):
+                return True
+            if status in (400, 404):
+                flags.pop(topic, None)              # thread was deleted: make a new one
+        if not flags.get(topic):
+            status, body = attempt(wait="true", thread_name=topic[:100])
+            if status in (200, 204) and body and body.get("channel_id"):
+                flags[topic] = body["channel_id"]
+                flags["_forum"] = True
+                return True
+            if status == 400 and not flags.get("_forum"):
+                flags["_forum"] = False             # an ordinary channel: no threads
+    if not topic or flags.get("_forum") is False:
+        status, _ = attempt()
+        if status in (200, 204):
+            return True
+    hint = " (check the webhook link)" if status in (401, 404) else ""
+    print(f"   Discord alert failed: {status}{hint}", file=sys.stderr)
     return False
 
 
@@ -571,23 +627,21 @@ def deal_embed(d: Deal) -> dict:
     return embed
 
 
-def notify_discord(webhook: str, deals: list[Deal], client: "VintedClient | None" = None) -> None:
+def notify_discord(webhook: str, deals: list[Deal], client: "VintedClient | None" = None,
+                   threads: dict | None = None) -> None:
     for d in deals[:25]:   # keep bursts short
         if client:
             client.enrich(d.listing)
-        embed = deal_embed(d)
-        # A "Buy on Vinted" button under the post. Discord only accepts buttons from
-        # webhooks with ?with_components=true; if it refuses, the post goes without it
+        # A "Buy on Vinted" button under the post; dropped if Discord refuses it
         # (the link in the post and its title still open the listing).
-        button = {"embeds": [embed], "components": [{"type": 1, "components": [
+        payload = {"embeds": [deal_embed(d)], "components": [{"type": 1, "components": [
             {"type": 2, "style": 5, "label": "Buy on Vinted", "emoji": {"name": "🛒"},
              "url": d.listing.url}]}]}
-        sep = "&" if "?" in webhook else "?"
-        if not _post_discord(f"{webhook}{sep}with_components=true", button, quiet_400=True):
-            _post_discord(webhook, {"embeds": [embed]})
+        _post_discord(webhook, payload, threads, topic=d.search)
         time.sleep(1.5)        # stay under Discord's limit of 5 posts per 2 seconds
     if len(deals) > 25:
-        _post_discord(webhook, {"content": f"...and {len(deals) - 25} more new deals."})
+        _post_discord(webhook, {"content": f"...and {len(deals) - 25} more new deals."},
+                      threads, topic=STATUS_THREAD)
 
 
 # --------------------------------------------------------------------------- #
@@ -671,8 +725,16 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit("Vinted returned no listings to test with.")
         x = max(items, key=lambda i: i.id)            # the newest one
         client.enrich(x)
-        _post_discord(webhook, {"content": "🧪 Test alert: this is what a deal post looks like."})
-        notify_discord(webhook, [Deal(f"{s.name} (TEST)", s.category, x, x.total * 1.5, 1 / 3, 0)])
+        state_path = cfg_path.with_name(".seen_ids.json")
+        state = json.loads(state_path.read_text()) if state_path.exists() else {}
+        if isinstance(state, list):
+            state = {"seen": state}
+        threads = state.setdefault("threads", {})
+        _post_discord(webhook, {"content": "🧪 Test alert: this is what a deal post looks like."},
+                      threads, topic=STATUS_THREAD)
+        notify_discord(webhook, [Deal(s.name, s.category, x, x.total * 1.5, 1 / 3, 0)],
+                       threads=threads)
+        state_path.write_text(json.dumps(state))
         print(f"Posted a test alert for {x.title} ({x.url})")
         return 0
 
@@ -704,6 +766,7 @@ def main(argv: list[str] | None = None) -> int:
         raw_state = {"seen": raw_state}
     seen: set[int] = set(raw_state.get("seen", []))
     marks: list[list[float]] = raw_state.get("marks", [])  # [time, newest id at that time]
+    threads: dict = raw_state.get("threads", {})    # forum thread per search, if a forum
     max_age = float(settings.get("max_age_hours", 3))
     max_checks = int(settings.get("max_pages_opened", 25))
     # A DISCORD_WEBHOOK environment variable (e.g. a GitHub secret) wins over the file.
@@ -712,7 +775,8 @@ def main(argv: list[str] | None = None) -> int:
         ok = _post_discord(webhook, {"content": (
             f"Vinted Scout is watching {len(searches)} searches"
             f"{'' if args.once else f', every {args.every:g} min'}. "
-            f"Deals listed in the last {max_age:g} hours will appear here.")})
+            f"Deals listed in the last {max_age:g} hours will appear here.")},
+            threads, topic=STATUS_THREAD)
         print("Connected to Discord: check your channel for a message." if ok else
               "Could not post to Discord; alerts will only show in this window.")
     elif not webhook:
@@ -750,7 +814,10 @@ def main(argv: list[str] | None = None) -> int:
 
         if newest_id:
             marks = [m for m in marks if m[0] > now - (max_age + 24) * 3600] + [[now, newest_id]]
-        state_path.write_text(json.dumps({"seen": sorted(seen)[-20000:], "marks": marks}))
+        def save_state() -> None:
+            state_path.write_text(json.dumps(
+                {"seen": sorted(seen)[-20000:], "marks": marks, "threads": threads}))
+        save_state()
 
         if to_post:
             print(f"\n{time.strftime('%H:%M')}  {len(to_post)} deal(s) listed in the last {max_age:g}h:")
@@ -759,7 +826,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"   {d.discount:.0%} under  {sym(x.currency)}{x.total:.2f}  {x.title[:50]}  "
                       f"({x.uploaded})  {x.url}")
             if webhook:
-                notify_discord(webhook, to_post)
+                notify_discord(webhook, to_post, threads=threads)
+                save_state()
         else:
             print(f"\n{time.strftime('%H:%M')}  no new deals listed in the last {max_age:g}h")
         if args.once:

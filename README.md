@@ -40,6 +40,14 @@ You get a "watching" message straight away, then a post for each deal **listed o
 last 3 hours** (change `max_age_hours`), each posted once, with when it was listed and the
 seller's reviews.
 
+### One thread per brand (Discord forum channel)
+
+Make a **Forum** channel (e.g. `#vinted-deals`) and use a webhook from it. Vinted Scout then
+creates a thread for each search the first time it has a deal ("Nike Dunk Low", "Arc'teryx
+jacket"...) and posts every later deal for that search into the same thread, plus a
+"📢 Vinted Scout" thread for status messages. With an ordinary text channel everything is
+posted into that channel as before. Deleting a thread is fine: it's made again when needed.
+
 ## Keep it running when your computer is off (GitHub)
 
 `.github/workflows/deal-alerts.yml` makes GitHub check Vinted every 30 minutes and post new
